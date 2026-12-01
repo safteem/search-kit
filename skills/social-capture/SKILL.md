@@ -1,7 +1,7 @@
 ---
 name: social-capture
-description: "Забрать всё содержимое конкретного поста или видео из соцсетей по ссылке — подпись, цифры, расшифровку речи, комментарии с ответами, ветку автора, картинки, видео и кадры — и сложить в карточку. Instagram, TikTok, YouTube, X (Твиттер), Threads, Reddit. Использовать, когда есть ссылка на пост (прислал пользователь, нашёл поиск, лежит в сохранёнках) и нужно больше, чем текст страницы."
-when_to_use: "Фразы вроде «разбери рилс», «что в этом видео», «расшифруй», «собери комментарии», «что пишут под постом», «разверни тред», «сохрани этот пост», «разбери сохранёнки». Также когда search-and-read-web нашёл ценный пост и нужны его речь или комментарии."
+description: "Забрать всё содержимое конкретного поста или видео из соцсетей по ссылке — подпись, цифры, расшифровку речи, комментарии с ответами, ветку автора, картинки, видео и кадры — и сложить в карточку. Instagram, TikTok, YouTube, X (Твиттер), Threads, Reddit, Facebook (посты, ветки групп, отзывы страниц). Использовать, когда есть ссылка на пост (прислал пользователь, нашёл поиск, лежит в сохранёнках) и нужно больше, чем текст страницы."
+when_to_use: "Фразы вроде «разбери рилс», «что в этом видео», «расшифруй», «собери комментарии», «что пишут под постом», «разверни тред», «что пишут в группе Facebook», «сохрани этот пост», «разбери сохранёнки». Также когда search-and-read-web нашёл ценный пост и нужны его речь или комментарии."
 ---
 
 # Сбор из соцсетей
@@ -58,6 +58,7 @@ Instagram, TikTok, YouTube (комментарии), Reddit, X, Threads. Сво�
 | X (Твиттер) | SC `v1/twitter/tweet` (или поиск Apify, там уже цифры) | ≤2 мин — SC `v1/twitter/tweet/transcript`; длиннее — Groq по ссылке mp4 | Apify `scrape.badger/twitter-tweets-scraper` `{"mode": "Get Replies", "id": "<id>", "max_results": 40}` (~$0,006, порядок X; реклама подмешана — без `in_reply_to_screen_name`) | там же | лучший mp4 из `video_info.variants`; **ветка автора** с цифрами — тот же сборщик, `Advanced Search` `conversation_id:<id> from:<автор>` (~$0,001); только текст — Thread Reader App (`threadreaderapp.com/thread/<id>.html`). `apidojo/tweet-scraper` ответы больше не собирает |
 | Threads | SC `v1/threads/post` (1 кр.: пост и вся цепочка автора с цифрами) | — | ~8 в том же ответе SC (не лучшие); нужны ответы — Apify `s_actors/threads-replies-scraper` `postUrls`, `maxRepliesPerPost: 40`, `sortBy: top` (~10 с, ~$0,011; «top» не по лайкам — сливаю с SC и сортирую `../search-and-read-web/scripts/post.py`) | там же | картинки карусели |
 | Reddit | SC `v1/reddit/post/comments` (пост + ~25 лучших с ответами, 1 кр.; дальше `cursor`) | — | там же | вложены (`replies.items`) | картинки, галерея |
+| Facebook | текст поста — в выдаче поиска (`scrapeforge/facebook-search-posts`) или поле `postTitle` у комментариев; WebFetch, Tavily и Firecrawl Facebook не открывают | — | Apify `apify/facebook-comments-scraper` `{"startUrls": [{"url": "<пост>"}, ...], "resultsLimit": 40, "includeNestedComments": true}` (несколько постов одним запуском, ~$0,0025 за комментарий) | там же, поле `threadingDepth` | — ; **отзывы страницы** (врач, клиника, компания) — `apify/facebook-reviews-scraper` `{"startUrls": [{"url": "https://www.facebook.com/<id>/reviews"}], "resultsLimit": 60}` (~$0,0025 за отзыв) |
 
 ## YouTube без субтитров
 
@@ -91,6 +92,7 @@ Instagram, TikTok, YouTube (комментарии), Reddit, X, Threads. Сво�
 | Reddit | SC `v1/reddit/search`, `query=` | 1 кр., посты с числом комментариев |
 | Threads | Google (`sc.py v1/google/search`, `query=site:threads.com <тема>`), 1 кредит, и Tavily (`include_domains` threads.com) вместе; запасной — Keenable. Правила поиска, отбора и ответов — `../search-and-read-web/references/x-threads.md` | Поиск Threads через Apify не работает (20.11.2026: `nice_dev`, `scrapersdelight`, `scraping_solutions` — 0–4 поста; `igview-owner` 10.2026 — дорого и мало полезного). Не работает SC `v1/threads/search` (одно слово). Аудитория в СНГ и Грузии — запросы на русском |
 | X (Твиттер) | Apify `scrape.badger/twitter-tweets-scraper` `{"mode": "Advanced Search", "query": "<тема> lang:en", "query_type": "Top", "max_results": 40}`; запасной — `kaitoeasyapi/...-cheapest`, затем Google `site:x.com`. Правила — `../search-and-read-web/references/x-threads.md` | 20.11.2026: 40 из 40 по теме, с лайками и подписчиками, $0,00015 за твит. `apidojo/*` на бесплатном тарифе — демо (10 строк, 5 запусков в месяц) |
+| Facebook (посты, ветки групп) | Apify `scrapeforge/facebook-search-posts` `{"query": "<имя или тема>", "search_type": "posts", "max_results": 40}` (~$0,0026 за пост; находит посты открытых групп с числом комментариев) и Google `site:facebook.com/groups <тема>` (SC, 1 кр.); комментарии найденных веток — `apify/facebook-comments-scraper` | 29.11.2026: запрос на грузинском — 5 веток групп по теме из 5; тот же запрос латиницей — 0: искать на языке, каким пишут в группах. Закрытая группа или скрытый пост — ответ «Empty or private data» |
 | Google Карты, места и отзывы | Apify `kaix/google-maps-places-scraper` (места) и `kaix/google-maps-reviews-scraper` (`urls` — placeId, `maxReviews`, `sort: newest` / `lowest`); Яндекс — `dami_studio/yandex-maps-scraper`. Логика, сводка `maps.py` и запасные пути — `../search-and-read-web/references/maps.md` | 24.11.2026: $0,00008 за место, $0,00004 за отзыв, 99 % успешных запусков; те же отзывы, что у `compass` (89 из 90), в 15 раз дешевле. Поиск по названию берёт все филиалы — у каждого свой рейтинг |
 
 ## Правило комментариев Instagram (пробное, пересмотр — по итогам месяца)
@@ -106,6 +108,7 @@ Instagram, TikTok, YouTube (комментарии), Reddit, X, Threads. Сво�
 | Apify — лимит месяца | свежие комментарии SC; длинная речь — Groq |
 | Groq 429 / лимит | подождать (лимит в час/день) или SC платно — только с согласия |
 | Расшифровка — бессмыслица или повтор одной фразы | музыка или редкий язык: Groq large без языка; не помогло — надписи на кадрах и комментарии |
+| Facebook «Empty or private data» | группа закрытая или пост скрыт — записать ссылку как «открыть вручную», не обходить |
 | 404, «Tweet not found» | пост удалён или закрыт — так и записать (кредиты не списываются) |
 | Видео не скачивается | `download_media` SC (+10 кр., с согласия), Apify, домашний ПК |
 
