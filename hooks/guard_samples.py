@@ -15,7 +15,7 @@ RES = "X:/work/research/Тема/raw"
 TMP = tempfile.gettempdir().replace("\\", "/")
 HOME = str(Path.home()).replace("\\", "/")
 W = "X:/work"
-MY = str(Path(__file__).resolve().parent.parent / "my").replace("\\", "/")
+MY = str(guard.ROOT / "my").replace("\\", "/")
 
 
 def bash(cmd, agent=None):
@@ -59,6 +59,8 @@ ALLOW = [
     tool("mcp__tavily__tavily_search", RS, query="x"),
     tool("mcp__keenable__search_web_pages", RS, query="x"),
     tool("Bash", None, command="git status"),
+    bash('python -I tools/secrets.py --help'),
+    bash('bb secret request HCLOUD_TOKEN --write-env D:/work/infra/secrets/keys.env --purpose "сервер"'),
 ]
 DENY = [
     bash(f'bb secret request APIFY_TOKEN --write-env "{HOME}/.search-kit/.env"; cat "{HOME}/.search-kit/.env"'),
@@ -103,6 +105,11 @@ DENY = [
     tool("Glob", RS, pattern="**/*.md", path=f"{HOME}/Documents"),
     tool("mcp__telegram__send_message", SR, chat_id=1, text="x"),
     tool("mcp__notion__notion-create-pages", RS),
+    bash('bb secret request APIFY_TOKEN --write-env research/x.txt'),
+    bash('bb secret request APIFY_TOKEN'),
+    bash("ls D:/work/infra/secrets"),
+    bash("echo $HCLOUD_TOKEN"),
+    bash("python -c 'import os; print(os.environ[\"TAILSCALE_API_KEY\"])'"),
 ]
 
 bad = 0

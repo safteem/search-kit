@@ -26,6 +26,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent  # корень пакета: skills/, agents/, hooks/
+STRICT = False  # True: ошибка проверки = запрет и в основном чате
 HELPERS = {"researcher", "social-researcher"}
 SKILLS = ("search-and-read-web", "social-capture", "deep-research", "telegram-search", "search-kit-setup")
 
@@ -52,10 +53,12 @@ RESEARCH_DIRS = {"research", "research_notes", "reports"}
 APIFY_LIMIT_USD = 0.5
 
 # --- слой 1: секреты ---------------------------------------------------------------------------------------------
-SECRET_FILES = re.compile(r"credentials\.md|\.encryption-key|\.agent-reach|\.agent-browser|\bkeys\.env\b|[/\\]secrets[/\\]", re.I)
+# папка secrets: …/secrets/…, путь, который кончается на /secrets, и относительный secrets/… (после cd в её папку)
+SECRET_FILES = re.compile(r"credentials\.md|\.encryption-key|\.agent-reach|\.agent-browser|\bkeys\.env\b|"
+                          r"[/\\]secrets([/\\]|\b(?!\.))|(^|[\s'\"=])secrets[/\\]", re.I)
 SECRET_FILES_CASE = re.compile(r"\.session(-journal)?\b|(?<![\w.$])\.env\b(?!\.example)")  # requests.Session, os.environ — можно
-KEY_VARS = re.compile(r"\b(SCRAPECREATORS_API_KEY|APIFY_TOKEN|GROQ_API_KEY|TAVILY_API_KEY|FIRECRAWL_API_KEY|"
-                      r"KEENABLE_API_KEY|GITHUB_TOKEN|TELEGRAM_API_HASH|TELEGRAM_SESSION_STRING)\b")
+# переменные с ключами — по виду имени: любые *_API_KEY, *_TOKEN, *_SECRET, *_API_HASH, *_SESSION_STRING, *_PASSWORD
+KEY_VARS = re.compile(r"\b[A-Z][A-Z0-9_]*_(API_KEY|TOKEN|SECRET|API_HASH|SESSION_STRING|PASSWORD)\b")
 # вывод всех переменных окружения разом (там могут быть ключи); отдельные переменные с ключами ловит KEY_VARS
 PRINT_ENV = re.compile(r"(^|[;&|(]\s*)(env|printenv|set|export\s+-p|declare\s+-x)\s*($|[;&|)])|"
                        r"\b(gci|ls|dir|get-childitem)\s+env:", re.I)
@@ -245,9 +248,25 @@ def check_ffmpeg(prog, args, cwd):
     return None if outputs else "ffmpeg: не указан файл результата"
 
 
+def unsafe_backslash(command):
+    """Обратную косую вне кавычек (и \\\\, \\" в двойных) оболочка съест: путь будет не тот, что проверен."""
+    quote = None
+    for i, ch in enumerate(command):
+        if quote == "'":
+            quote = None if ch == "'" else quote
+        elif ch == "\\":
+            if quote is None or command[i + 1:i + 2] in ('"', "\\"):
+                return True
+        elif ch in "'\"":
+            quote = None if quote == ch else (quote or ch)
+    return False
+
+
 def check_bash_helper(agent, command, cwd):
     if not command or any(c in FORBIDDEN_CHARS for c in command):
         return "одна команда, без ; & | ` $ < > и переносов строк"
+    if unsafe_backslash(command):
+        return "обратная косая — только внутри кавычек (\"C:\\папка\\файл\"), лучше прямые косые"
     try:
         tokens = shlex.split(command.replace("\\", "/"))
     except ValueError:
@@ -271,6 +290,25 @@ def patch_paths(patch):
     return re.findall(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$", str(patch or ""), re.M)
 
 
+def bb_secret_check(command):
+    """Форма секретов пишет только в файл, который охранник сам закрывает (иначе значение потом прочитают cat)."""
+    try:
+        tokens = shlex.split(command.replace("\\", "/"))
+    except ValueError:
+        return "не удалось разобрать команду bb secret request"
+    targets = [tokens[i + 1] for i, t in enumerate(tokens[:-1]) if t == "--write-env"]
+    targets += [t.split("=", 1)[1] for t in tokens if t.startswith("--write-env=")]
+    if len(targets) == 1 and (SECRET_FILES.search(targets[0]) or SECRET_FILES_CASE.search(targets[0])):
+        return None
+    return ("bb secret request: --write-env — только файл ключей (…/secrets/…, keys.env, .env), "
+            "иначе введённые значения потом можно прочитать.")
+
+
+def extra_check(data):
+    """Дополнительные проверки поверх общих: None или (решение, причина); решение — deny или ask."""
+    return None
+
+
 def decide(data):
     """None — можно; строка — причина запрета."""
     tool = str(data.get("tool_name") or "")
@@ -286,7 +324,7 @@ def decide(data):
         if isinstance(inp.get("command"), list):
             command = " ".join(map(str, inp["command"]))
         if BB_SECRET.match(command) and not any(ch in FORBIDDEN_CHARS for ch in command):
-            return None
+            return bb_secret_check(command)
         if SECRET_FILES.search(command) or SECRET_FILES_CASE.search(command):
             return ("команда упоминает файл с секретами (credentials.md, .env, сессии). Ключи читают только "
                     "скрипты и подключения сами; если это нужно человеку — пусть выполнит сам.")
@@ -319,26 +357,31 @@ def decide(data):
     return None
 
 
+
+
 def main():
     raw = sys.stdin.buffer.read().decode("utf-8", errors="replace")
+    verdict = "deny"
     try:
         data = json.loads(raw)
         if not isinstance(data, dict):
             raise ValueError
     except ValueError:
-        if any(f'"agent_type": "{a}' in raw or f'"agent_type":"{a}' in raw or f':{a}"' in raw for a in HELPERS):
+        if STRICT or any(f'"agent_type": "{a}' in raw or f'"agent_type":"{a}' in raw or f':{a}"' in raw for a in HELPERS):
             reason = "не удалось прочитать входные данные хука"
         else:
             return
     else:
         try:
             reason = decide(data)
+            if not reason and (extra := extra_check(data)):
+                verdict, reason = extra
         except Exception as e:  # защита не отключается молча
             agent = str(data.get("agent_type") or "").split(":")[-1]
-            reason = f"ошибка проверки ({type(e).__name__})" if agent in HELPERS else None
+            reason = f"ошибка проверки ({type(e).__name__})" if STRICT or agent in HELPERS else None
     if reason:
         sys.stdout.write(json.dumps({"hookSpecificOutput": {
-            "hookEventName": "PreToolUse", "permissionDecision": "deny",
+            "hookEventName": "PreToolUse", "permissionDecision": verdict,
             "permissionDecisionReason": "search-kit guard: " + reason}}))  # \u-экранирование: консоль Windows не в UTF-8
 
 
